@@ -1,69 +1,175 @@
 
+
 package com.example.journeytrack
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+
 import androidx.compose.material3.*
+
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
+import androidx.core.content.ContextCompat
+
 import com.example.journeytrack.ui.theme.JourneyTrackTheme
 
-// Main green colour used throughout the application.
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+import kotlinx.coroutines.delay
 private val Green = Color(0xFF16865B)
 
-// MainActivity is the entry point of the application.
 class MainActivity : ComponentActivity() {
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Loads the Jetpack Compose interface using the app theme.
         setContent {
             JourneyTrackTheme {
-                JourneyTrackApp()
+                RunBabyRunApp()
             }
         }
     }
 }
 
-// Main composable function controlling the application screens and navigation.
 @Composable
-fun JourneyTrackApp() {
+fun RunBabyRunApp() {
 
-    // Stores the currently selected bottom navigation tab.
     var selectedTab by remember { mutableIntStateOf(0) }
-
-    // Tracks whether a journey is currently active.
-    var isTracking by remember { mutableStateOf(false) }
-
-    // Stores the user's daily distance goal, initially set to 10 km.
-    var dailyGoal by remember { mutableFloatStateOf(10f) }
-
-    // Stores whether dark mode is enabled.
+    var isRunning by remember { mutableStateOf(false) }
+    var elapsedSeconds by remember { mutableIntStateOf(0) }
+    var dailyGoal by remember { mutableFloatStateOf(5000f) }
+    var weeklyGoal by remember { mutableFloatStateOf(35000f) }
     var darkMode by remember { mutableStateOf(false) }
 
-    // Changes the application colour scheme depending on the selected theme.
+    LaunchedEffect(isRunning) {
+        while (isRunning) {
+            delay(1000L)
+            elapsedSeconds++
+        }
+    }
+
+    val context = LocalContext.current
+
+    var dailySteps by remember { mutableIntStateOf(0) }
+    var sensorAvailable by remember { mutableStateOf(false) }
+
+    val preferences = remember(context) {
+        context.getSharedPreferences(
+            "RunBabyRunSteps",
+            android.content.Context.MODE_PRIVATE
+        )
+    }
+
+    var hasActivityPermission by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.ACTIVITY_RECOGNITION
+                    ) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasActivityPermission = granted
+    }
+
+    val stepCounterHelper = remember(context) {
+        StepCounterHelper(context) { rawSteps ->
+
+            val today = SimpleDateFormat(
+                "yyyy-MM-dd",
+                Locale.US
+            ).format(Date())
+
+            val savedDate = preferences.getString("step_date", null)
+            var baseline = preferences.getInt("step_baseline", -1)
+
+            if (
+                savedDate != today ||
+                baseline < 0 ||
+                rawSteps < baseline
+            ) {
+                baseline = rawSteps
+
+                preferences.edit()
+                    .putString("step_date", today)
+                    .putInt("step_baseline", baseline)
+                    .apply()
+            }
+
+            dailySteps = (rawSteps - baseline).coerceAtLeast(0)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            !hasActivityPermission
+        ) {
+            permissionLauncher.launch(
+                Manifest.permission.ACTIVITY_RECOGNITION
+            )
+        }
+    }
+
+    DisposableEffect(hasActivityPermission) {
+
+        sensorAvailable = stepCounterHelper.isAvailable()
+
+        if (hasActivityPermission && sensorAvailable) {
+            val started = stepCounterHelper.start()
+
+            if (!started) {
+                sensorAvailable = false
+            }
+        }
+
+        onDispose {
+            stepCounterHelper.stop()
+        }
+    }
+
     MaterialTheme(
         colorScheme = if (darkMode) darkColorScheme() else lightColorScheme()
     ) {
 
-        // Scaffold provides the main structure of the application.
         Scaffold(
-
-            // Custom bottom navigation bar used to move between screens.
             bottomBar = {
+
+                val tabs = listOf(
+                    "Home" to "⌂",
+                    "Run" to "●",
+                    "Leaderboard" to "🏆",
+                    "Stats" to "▥",
+                    "Settings" to "⚙"
+                )
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -72,23 +178,11 @@ fun JourneyTrackApp() {
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
 
-                    // List of available navigation tabs and their icons.
-                    val tabs = listOf(
-                        "Home" to "⌂",
-                        "Track" to "●",
-                        "History" to "▤",
-                        "Stats" to "▥",
-                        "Settings" to "⚙"
-                    )
-
-                    // Creates a navigation item for each tab.
                     tabs.forEachIndexed { index, tab ->
 
                         Column(
                             modifier = Modifier
                                 .weight(1f)
-
-                                // Changes the selected screen when a tab is clicked.
                                 .clickable {
                                     selectedTab = index
                                 }
@@ -105,26 +199,18 @@ fun JourneyTrackApp() {
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
 
-                            // Displays the navigation icon.
                             Text(
                                 text = tab.second,
-                                fontSize = 21.sp,
-                                color = if (selectedTab == index) {
-                                    Green
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                }
+                                fontSize = 20.sp,
+                                color = if (selectedTab == index) Green
+                                else MaterialTheme.colorScheme.onSurface
                             )
 
-                            // Displays the navigation label.
                             Text(
                                 text = tab.first,
-                                fontSize = 11.sp,
-                                color = if (selectedTab == index) {
-                                    Green
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                }
+                                fontSize = 10.sp,
+                                color = if (selectedTab == index) Green
+                                else MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
@@ -133,7 +219,6 @@ fun JourneyTrackApp() {
 
         ) { padding ->
 
-            // Main content area with scrolling enabled.
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -142,40 +227,43 @@ fun JourneyTrackApp() {
                     .padding(20.dp)
             ) {
 
-                // Displays the screen corresponding to the selected tab.
                 when (selectedTab) {
 
-                    // Home screen with an overview of the user's journeys.
                     0 -> HomeScreen(
-                        onTrackClick = {
-                            selectedTab = 1
-                        }
+                        dailySteps = dailySteps,
+                        dailyGoal = dailyGoal,
+                        sensorAvailable = sensorAvailable,
+                        hasActivityPermission = hasActivityPermission,
+                        onRunClick = { selectedTab = 1 }
                     )
 
-                    // Tracking screen for starting and stopping journeys.
-                    1 -> TrackScreen(
-                        isTracking = isTracking,
-                        onTrackingChange = {
-                            isTracking = it
-                        }
+                    1 -> RunScreen(
+                        isRunning = isRunning,
+                        onRunningChange = { running ->
+                            if (running) elapsedSeconds = 0
+                            isRunning = running
+                        },
+                        elapsedSeconds = elapsedSeconds,
+                        dailySteps = dailySteps,
+                        sensorAvailable = sensorAvailable,
+                        hasActivityPermission = hasActivityPermission
                     )
 
-                    // Displays previous journey records.
-                    2 -> HistoryScreen()
+                    2 -> LeaderboardScreen()
 
-                    // Displays activity statistics.
-                    3 -> StatsScreen()
+                    3 -> StatsScreen(
+                        dailySteps = dailySteps,
+                        dailyGoal = dailyGoal,
+                        weeklyGoal = weeklyGoal
+                    )
 
-                    // Displays application settings and user preferences.
                     4 -> SettingsScreen(
                         dailyGoal = dailyGoal,
-                        onGoalChange = {
-                            dailyGoal = it
-                        },
+                        onDailyGoalChange = { dailyGoal = it },
+                        weeklyGoal = weeklyGoal,
+                        onWeeklyGoalChange = { weeklyGoal = it },
                         darkMode = darkMode,
-                        onDarkModeChange = {
-                            darkMode = it
-                        }
+                        onDarkModeChange = { darkMode = it }
                     )
                 }
             }
@@ -184,102 +272,155 @@ fun JourneyTrackApp() {
 }
 
 // HOME SCREEN
-// Displays a summary of the user's activity and provides access to tracking.
+
 @Composable
-fun HomeScreen(onTrackClick: () -> Unit) {
+fun HomeScreen(
+    dailySteps: Int,
+    dailyGoal: Float,
+    sensorAvailable: Boolean,
+    hasActivityPermission: Boolean,
+    onRunClick: () -> Unit
+) {
+
+    val progress = (dailySteps / dailyGoal).coerceIn(0f, 1f)
 
     Text(
-        "JourneyTrack",
+        "RunBabyRun",
         fontSize = 30.sp,
         fontWeight = FontWeight.Bold
     )
 
     Text(
-        "Your journeys, all in one place.",
+        "Every step takes you closer to your goal.",
         color = Color.Gray
     )
 
     Spacer(Modifier.height(25.dp))
 
     Text(
-        "Today's Overview",
+        "Today's Activity",
         fontSize = 20.sp,
         fontWeight = FontWeight.Bold
     )
 
     Spacer(Modifier.height(12.dp))
 
-    // Displays distance and duration summary cards.
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        SummaryCard("Distance", "0.0 km", Modifier.weight(1f))
-        SummaryCard("Duration", "0 min", Modifier.weight(1f))
+        SummaryCard(
+            "Steps",
+            dailySteps.toString(),
+            Modifier.weight(1f)
+        )
+        SummaryCard("Calories", "0 kcal", Modifier.weight(1f))
     }
 
     Spacer(Modifier.height(10.dp))
 
-    // Displays total journeys and average speed.
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        SummaryCard("Journeys", "0", Modifier.weight(1f))
-        SummaryCard("Avg. Speed", "0 km/h", Modifier.weight(1f))
+        SummaryCard("Distance", "0.0 km", Modifier.weight(1f))
+        SummaryCard("Active Time", "0 min", Modifier.weight(1f))
     }
 
     Spacer(Modifier.height(25.dp))
 
+    SectionCard("Daily Step Goal") {
+
+        Text(
+            "$dailySteps / ${dailyGoal.toInt()} steps",
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold
+        )
+
+        Spacer(Modifier.height(8.dp))
+
+        LinearProgressIndicator(
+            progress = { progress },
+            modifier = Modifier.fillMaxWidth(),
+            color = Green
+        )
+
+        Text(
+            if (dailySteps >= dailyGoal) {
+                "Congratulations! You reached your daily goal."
+            } else {
+                "Keep moving towards your daily goal."
+            },
+            color = Color.Gray,
+            fontSize = 13.sp
+        )
+    }
+
+    Spacer(Modifier.height(15.dp))
+
+    SectionCard("Step Counter Status") {
+
+        Text(
+            when {
+                !hasActivityPermission ->
+                    "Activity recognition permission is required."
+
+                !sensorAvailable ->
+                    "No compatible step counter sensor was detected."
+
+                else ->
+                    "Step counter is connected and listening for activity."
+            },
+            color = Color.Gray
+        )
+    }
+
+    Spacer(Modifier.height(20.dp))
+
     Text(
-        "Ready for your next journey?",
+        "Ready to get moving?",
         fontSize = 19.sp,
         fontWeight = FontWeight.Bold
     )
 
     Spacer(Modifier.height(10.dp))
 
-    Text(
-        "Track your walking, cycling or e-scooter journeys " +
-                "and keep a record of your progress."
-    )
+    Text("Start a running session and work towards your daily fitness goal.")
 
     Spacer(Modifier.height(18.dp))
 
-    // Button navigates directly to the tracking screen.
     Button(
-        onClick = onTrackClick,
+        onClick = onRunClick,
         modifier = Modifier.fillMaxWidth(),
         colors = ButtonDefaults.buttonColors(containerColor = Green)
     ) {
-        Text("Start a Journey")
+        Text("Start Running")
     }
 
     Spacer(Modifier.height(20.dp))
 
-    // Provides basic instructions for new users.
-    SectionCard("Getting Started") {
-        Text("• Choose your journey type")
-        Text("• Start recording your trip")
-        Text("• Review your journey history")
-        Text("• Monitor your progress")
+    SectionCard("Your Fitness Journey") {
+        Text("• Track your daily steps")
+        Text("• Work towards daily and weekly goals")
+        Text("• Compare progress with friends")
+        Text("• Monitor your activity statistics")
     }
 }
 
 // REUSABLE SUMMARY CARD
-// Used to display activity information in a consistent card layout.
+
 @Composable
 fun SummaryCard(
     title: String,
     value: String,
     modifier: Modifier = Modifier
 ) {
+
     Card(
         modifier = modifier,
         shape = RoundedCornerShape(16.dp)
     ) {
+
         Column(Modifier.padding(16.dp)) {
 
-            // Displays the name of the statistic.
             Text(title, color = Color.Gray, fontSize = 13.sp)
 
             Spacer(Modifier.height(8.dp))
 
-            // Displays the statistic value.
             Text(
                 value,
                 fontSize = 20.sp,
@@ -289,137 +430,246 @@ fun SummaryCard(
     }
 }
 
-// TRACK SCREEN
-// Provides the interface for starting and stopping a journey.
+// RUN SESSION SCREEN
+
 @Composable
-fun TrackScreen(
-    isTracking: Boolean,
-    onTrackingChange: (Boolean) -> Unit
+fun RunScreen(
+    isRunning: Boolean,
+    onRunningChange: (Boolean) -> Unit,
+    elapsedSeconds: Int,
+    dailySteps: Int,
+    sensorAvailable: Boolean,
+    hasActivityPermission: Boolean
 ) {
 
     Text(
-        "Track Journey",
+        "Run Session",
         fontSize = 28.sp,
         fontWeight = FontWeight.Bold
     )
 
     Spacer(Modifier.height(8.dp))
 
-    Text("Choose how you want to travel.")
+    Text("Your running activity starts here.")
 
     Spacer(Modifier.height(22.dp))
 
-    // Shows the available types of journeys.
-    SectionCard("Journey Type") {
-        Text("🚶 Walking")
-        Text("🚴 Cycling")
-        Text("🛴 E-Scooter")
+    SectionCard("Current Run") {
+
+        Text(
+            "⏱ Duration: ${
+                String.format(
+                    Locale.US,
+                    "%02d:%02d",
+                    elapsedSeconds / 60,
+                    elapsedSeconds % 60
+                )
+            }"
+        )
+        Text("👣 Today's Steps: $dailySteps")
+        Text("🔥 Calories: 0 kcal")
+        Text("📍 Distance: 0.0 km")
     }
 
     Spacer(Modifier.height(20.dp))
 
-    // Displays the current journey information.
-    SectionCard("Current Journey") {
-        Text("Distance: 0.00 km")
-        Text("Duration: 00:00")
-        Text("Average speed: 0 km/h")
-        Text("Location: Awaiting GPS")
-    }
-
-    Spacer(Modifier.height(25.dp))
-
-    // Toggles between starting and stopping a journey.
     Button(
-        onClick = {
-            onTrackingChange(!isTracking)
-        },
+        onClick = { onRunningChange(!isRunning) },
         modifier = Modifier.fillMaxWidth(),
         colors = ButtonDefaults.buttonColors(
-            containerColor = if (isTracking) Color.Red else Green
+            containerColor = if (isRunning) Color.Red else Green
         )
     ) {
-        Text(if (isTracking) "Stop Journey" else "Start Journey")
+        Text(if (isRunning) "Stop Run" else "Start Run")
     }
 
     Spacer(Modifier.height(12.dp))
 
-    // Displays a message depending on the tracking state.
     Text(
-        if (isTracking) {
-            "Journey session started. GPS tracking will be added in a later stage."
-        } else {
-            "Your journey details will appear here when tracking begins."
+        when {
+            isRunning ->
+                "Your run session is active."
+
+            !hasActivityPermission ->
+                "Grant activity recognition permission to track steps."
+
+            !sensorAvailable ->
+                "A compatible step counter sensor is not available."
+
+            else ->
+                "Press Start Run when you are ready."
         },
         color = Color.Gray
     )
+
+    Spacer(Modifier.height(20.dp))
+
+    SectionCard("Run Information") {
+        Text("Your daily step count is displayed above.")
+        Text("Session-specific distance and calories are not yet calculated.")
+    }
 }
 
-// HISTORY SCREEN
-// Displays previous journeys recorded by the user.
+// LEADERBOARD SCREEN
+
 @Composable
-fun HistoryScreen() {
+fun LeaderboardScreen() {
+
+    val context = LocalContext.current
+    var showAddFriendMessage by remember { mutableStateOf(false) }
 
     Text(
-        "Journey History",
+        "Leaderboard",
         fontSize = 28.sp,
         fontWeight = FontWeight.Bold
     )
 
-    Spacer(Modifier.height(10.dp))
+    Spacer(Modifier.height(8.dp))
 
-    Text("Review your previous journeys.")
+    Text("Compare your activity with friends.")
 
     Spacer(Modifier.height(20.dp))
 
-    // Placeholder for future journey history records.
-    SectionCard("Your Recent Journeys") {
-        Text("No journeys recorded yet.")
-        Text("Your completed journeys will appear here.")
+    SectionCard("Your Position") {
+        Text(
+            "Not ranked yet",
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text("Complete activities to start tracking your progress.")
+    }
+
+    Spacer(Modifier.height(15.dp))
+
+    SectionCard("Friends Leaderboard") {
+        Text("No friends added yet.")
+        Text("Add friends to compare your daily steps.")
+    }
+
+    Spacer(Modifier.height(18.dp))
+
+    Button(
+        onClick = { showAddFriendMessage = true },
+        modifier = Modifier.fillMaxWidth(),
+        colors = ButtonDefaults.buttonColors(containerColor = Green)
+    ) {
+        Text("Add Friend")
+    }
+
+    Spacer(Modifier.height(10.dp))
+
+    OutlinedButton(
+        onClick = {
+
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(
+                    Intent.EXTRA_TEXT,
+                    "Join me on RunBabyRun! Let's track our steps and reach our fitness goals together."
+                )
+            }
+
+            context.startActivity(
+                Intent.createChooser(shareIntent, "Share RunBabyRun")
+            )
+        },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text("Share Code")
+    }
+
+    if (showAddFriendMessage) {
+
+        AlertDialog(
+            onDismissRequest = { showAddFriendMessage = false },
+            title = { Text("Add Friend") },
+            text = {
+                Text("Friend invitations and shared leaderboards will be connected in a later development stage.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showAddFriendMessage = false }
+                ) {
+                    Text("OK")
+                }
+            }
+        )
     }
 }
 
 // STATS SCREEN
-// Provides an overview of the user's activity statistics.
+
 @Composable
-fun StatsScreen() {
+fun StatsScreen(
+    dailySteps: Int,
+    dailyGoal: Float,
+    weeklyGoal: Float
+) {
+
+    val progress = (dailySteps / dailyGoal).coerceIn(0f, 1f)
 
     Text(
-        "Your Statistics",
+        "Your Progress",
         fontSize = 28.sp,
         fontWeight = FontWeight.Bold
     )
 
-    Spacer(Modifier.height(10.dp))
+    Spacer(Modifier.height(8.dp))
 
-    Text("Keep track of your activity and progress.")
-
-    Spacer(Modifier.height(20.dp))
-
-    // Displays the user's overall activity totals.
-    SummaryCard("Total Distance", "0.0 km")
-
-    Spacer(Modifier.height(10.dp))
-
-    SummaryCard("Total Journeys", "0")
-
-    Spacer(Modifier.height(10.dp))
-
-    SummaryCard("Total Duration", "0 hours")
+    Text("Review your fitness activity and goals.")
 
     Spacer(Modifier.height(20.dp))
 
-    // Placeholder for future statistics charts and comparisons.
+    SummaryCard("Today's Steps", dailySteps.toString())
+
+    Spacer(Modifier.height(10.dp))
+
+    SummaryCard("Weekly Steps", "Not yet calculated")
+
+    Spacer(Modifier.height(10.dp))
+
+    SummaryCard("Total Calories", "0 kcal")
+
+    Spacer(Modifier.height(20.dp))
+
+    SectionCard("Daily Goal Progress") {
+
+        Text("$dailySteps / ${dailyGoal.toInt()} steps")
+
+        LinearProgressIndicator(
+            progress = { progress },
+            modifier = Modifier.fillMaxWidth(),
+            color = Green
+        )
+    }
+
+    Spacer(Modifier.height(15.dp))
+
+    SectionCard("Weekly Goal Progress") {
+
+        Text("Weekly target: ${weeklyGoal.toInt()} steps")
+
+        Text(
+            "Weekly step history will be added in a later development stage.",
+            color = Color.Gray
+        )
+    }
+
+    Spacer(Modifier.height(15.dp))
+
     SectionCard("Progress Overview") {
-        Text("Charts and activity comparisons will be introduced in a future update.")
+        Text("Your daily step readings are supplied by the device step counter.")
     }
 }
 
 // SETTINGS SCREEN
-// Allows the user to customise goals and application appearance.
+
 @Composable
 fun SettingsScreen(
     dailyGoal: Float,
-    onGoalChange: (Float) -> Unit,
+    onDailyGoalChange: (Float) -> Unit,
+    weeklyGoal: Float,
+    onWeeklyGoalChange: (Float) -> Unit,
     darkMode: Boolean,
     onDarkModeChange: (Boolean) -> Unit
 ) {
@@ -432,30 +682,46 @@ fun SettingsScreen(
 
     Spacer(Modifier.height(10.dp))
 
-    Text("Personalise your JourneyTrack experience.")
+    Text("Personalise your RunBabyRun experience.")
 
     Spacer(Modifier.height(20.dp))
 
-    // Allows the user to select a daily distance goal.
-    SectionCard("Daily Distance Goal") {
+    SectionCard("Daily Step Goal") {
 
         Text(
-            "${dailyGoal.toInt()} km",
+            "${dailyGoal.toInt()} steps",
             fontSize = 22.sp,
             fontWeight = FontWeight.Bold
         )
 
-        // Slider allows the goal to be adjusted between 1 and 50 km.
         Slider(
             value = dailyGoal,
-            onValueChange = onGoalChange,
-            valueRange = 1f..50f
+            onValueChange = onDailyGoalChange,
+            valueRange = 1000f..20000f,
+            steps = 18
         )
     }
 
     Spacer(Modifier.height(15.dp))
 
-    // Provides a switch for changing the application theme.
+    SectionCard("Weekly Step Goal") {
+
+        Text(
+            "${weeklyGoal.toInt()} steps",
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold
+        )
+
+        Slider(
+            value = weeklyGoal,
+            onValueChange = onWeeklyGoalChange,
+            valueRange = 5000f..100000f,
+            steps = 18
+        )
+    }
+
+    Spacer(Modifier.height(15.dp))
+
     SectionCard("Appearance") {
 
         Row(
@@ -463,6 +729,7 @@ fun SettingsScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+
             Text("Dark Mode")
 
             Switch(
@@ -474,28 +741,28 @@ fun SettingsScreen(
 
     Spacer(Modifier.height(15.dp))
 
-    // Displays basic application information.
     SectionCard("About") {
-        Text("JourneyTrack")
+        Text("RunBabyRun")
         Text("Version 1.0")
-        Text("Your personal journey tracking application.")
+        Text("Your personal fitness and step tracking application.")
     }
 }
 
 // REUSABLE SECTION CARD
-// Creates a consistent card layout for grouping related content.
+
 @Composable
 fun SectionCard(
     title: String,
     content: @Composable ColumnScope.() -> Unit
 ) {
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp)
     ) {
+
         Column(Modifier.padding(16.dp)) {
 
-            // Displays the section heading.
             Text(
                 title,
                 fontSize = 17.sp,
@@ -504,8 +771,8 @@ fun SectionCard(
 
             Spacer(Modifier.height(12.dp))
 
-            // Displays the content passed into the card.
             content()
         }
     }
 }
+
