@@ -65,7 +65,6 @@ fun RunBabyRunApp() {
     var sessionSteps by remember { mutableIntStateOf(0) }
     var lastRawSteps by remember { mutableStateOf<Int?>(null) }
     var sessionRawSteps by remember { mutableStateOf<Int?>(null) }
-    var completedSeconds by remember { mutableIntStateOf(0) }
     var dailyGoal by remember { mutableFloatStateOf(5000f) }
     var weeklyGoal by remember { mutableFloatStateOf(35000f) }
     var darkMode by remember { mutableStateOf(false) }
@@ -78,6 +77,20 @@ fun RunBabyRunApp() {
     }
 
     val context = LocalContext.current
+    // Open local storage and restore previously completed sessions.
+    val database = remember(context) { DatabaseHelper(context.applicationContext) }
+    var savedRuns by remember { mutableStateOf(emptyList<RunSession>()) }
+    var storageMessage by remember { mutableStateOf("") }
+    LaunchedEffect(database) {
+        try {
+            savedRuns = database.getAllRuns()
+        } catch (e: android.database.sqlite.SQLiteException) {
+            storageMessage = "Unable to load saved runs."
+        }
+    }
+    DisposableEffect(database) {
+        onDispose { database.close() }
+    }
 
     var dailySteps by remember { mutableIntStateOf(0) }
     var sensorAvailable by remember { mutableStateOf(false) }
@@ -248,7 +261,7 @@ fun RunBabyRunApp() {
                     0 -> HomeScreen(
                         dailySteps = dailySteps,
                         dailyGoal = dailyGoal,
-                        activeSeconds = completedSeconds + if (isRunning) elapsedSeconds else 0,
+                        activeSeconds = savedRuns.sumOf { it.duration } + if (isRunning) elapsedSeconds else 0,
                         sensorAvailable = sensorAvailable,
                         hasActivityPermission = hasActivityPermission,
                         onRunClick = { selectedTab = 1 }
@@ -257,19 +270,38 @@ fun RunBabyRunApp() {
                     1 -> RunScreen(
                         isRunning = isRunning,
                         onRunningChange = { running ->
-                            // Reset a new run or retain the completed duration.
+                            // Reset a new run or save the completed session.
                             if (running) {
+                                storageMessage = ""
                                 elapsedSeconds = 0
                                 sessionSteps = 0
                                 sessionRawSteps = lastRawSteps
                             } else if (isRunning) {
-                                completedSeconds += elapsedSeconds
+                                // Save the session once, when Stop Run is pressed.
+                                try {
+                                    val date = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+                                    val id = database.insertRun(
+                                        date, sessionSteps,
+                                        FitnessCalculator.calculateDistance(sessionSteps),
+                                        FitnessCalculator.calculateCalories(sessionSteps),
+                                        elapsedSeconds
+                                    )
+                                    if (id == -1L) {
+                                        storageMessage = "Run could not be saved."
+                                    } else {
+                                        storageMessage = "Run saved successfully."
+                                        savedRuns = database.getAllRuns()
+                                    }
+                                } catch (e: android.database.sqlite.SQLiteException) {
+                                    storageMessage = "Unable to save or refresh run history."
+                                }
                                 sessionRawSteps = null
                             }
                             isRunning = running
                         },
                         elapsedSeconds = elapsedSeconds,
                         sessionSteps = sessionSteps,
+                        storageMessage = storageMessage,
                         sensorAvailable = sensorAvailable,
                         hasActivityPermission = hasActivityPermission
                     )
@@ -279,7 +311,9 @@ fun RunBabyRunApp() {
                     3 -> StatsScreen(
                         dailySteps = dailySteps,
                         dailyGoal = dailyGoal,
-                        weeklyGoal = weeklyGoal
+                        weeklyGoal = weeklyGoal,
+                        savedRuns = savedRuns,
+                        storageMessage = storageMessage
                     )
 
                     4 -> SettingsScreen(
@@ -345,7 +379,7 @@ fun HomeScreen(
 
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         SummaryCard("Est. Distance", FitnessCalculator.formatDistance(dailySteps), Modifier.weight(1f))
-        SummaryCard("Run Time (app)", FitnessCalculator.formatDuration(activeSeconds), Modifier.weight(1f))
+        SummaryCard("Total Run Time", FitnessCalculator.formatDuration(activeSeconds), Modifier.weight(1f))
     }
 
     Spacer(Modifier.height(25.dp))
@@ -465,6 +499,7 @@ fun RunScreen(
     onRunningChange: (Boolean) -> Unit,
     elapsedSeconds: Int,
     sessionSteps: Int,
+    storageMessage: String,
     sensorAvailable: Boolean,
     hasActivityPermission: Boolean
 ) {
@@ -521,6 +556,11 @@ fun RunScreen(
     )
 
     Spacer(Modifier.height(20.dp))
+
+    if (storageMessage.isNotEmpty()) {
+        Text(storageMessage)
+        Spacer(Modifier.height(12.dp))
+    }
 
     SectionCard("Run Information") {
         Text("Only steps recorded during this run are counted.")
@@ -621,7 +661,9 @@ fun LeaderboardScreen() {
 fun StatsScreen(
     dailySteps: Int,
     dailyGoal: Float,
-    weeklyGoal: Float
+    weeklyGoal: Float,
+    savedRuns: List<RunSession>,
+    storageMessage: String
 ) {
 
     val progress = FitnessCalculator.calculateProgress(dailySteps, dailyGoal)
@@ -673,6 +715,25 @@ fun StatsScreen(
         )
     }
 
+    Spacer(Modifier.height(15.dp))
+
+    // Display permanent running history, newest first.
+    SectionCard("Running History") {
+        Text("Completed runs: ${savedRuns.size}")
+        if (storageMessage.isNotEmpty()) Text(storageMessage)
+        if (savedRuns.isEmpty()) {
+            Text("No saved runs yet. Start and stop a run to create a record.")
+        } else {
+            savedRuns.forEach { run ->
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                Text(run.date, fontWeight = FontWeight.Bold)
+                Text("Steps: ${run.steps}")
+                Text("Duration: ${FitnessCalculator.formatDuration(run.duration)}")
+                Text("Est. distance: ${String.format(Locale.US, "%.2f", run.distance)} km")
+                Text("Est. calories: ${run.calories} kcal")
+            }
+        }
+    }
     Spacer(Modifier.height(15.dp))
 
     SectionCard("Progress Overview") {
