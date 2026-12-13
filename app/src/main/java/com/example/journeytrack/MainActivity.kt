@@ -1,6 +1,7 @@
-
-
 package com.example.journeytrack
+
+// RunBabyRun - Milestone 3
+// Arnold Ruhunda - 3097100
 
 import android.Manifest
 import android.content.Intent
@@ -60,6 +61,11 @@ fun RunBabyRunApp() {
     var selectedTab by remember { mutableIntStateOf(0) }
     var isRunning by remember { mutableStateOf(false) }
     var elapsedSeconds by remember { mutableIntStateOf(0) }
+    // Session steps are independent of the daily baseline.
+    var sessionSteps by remember { mutableIntStateOf(0) }
+    var lastRawSteps by remember { mutableStateOf<Int?>(null) }
+    var sessionRawSteps by remember { mutableStateOf<Int?>(null) }
+    var completedSeconds by remember { mutableIntStateOf(0) }
     var dailyGoal by remember { mutableFloatStateOf(5000f) }
     var weeklyGoal by remember { mutableFloatStateOf(35000f) }
     var darkMode by remember { mutableStateOf(false) }
@@ -124,6 +130,16 @@ fun RunBabyRunApp() {
             }
 
             dailySteps = (rawSteps - baseline).coerceAtLeast(0)
+
+            // Count only new sensor readings during an active run.
+            if (isRunning) {
+                val previous = sessionRawSteps
+                if (previous != null && rawSteps >= previous) {
+                    sessionSteps += rawSteps - previous
+                }
+                sessionRawSteps = rawSteps
+            }
+            lastRawSteps = rawSteps
         }
     }
 
@@ -232,6 +248,7 @@ fun RunBabyRunApp() {
                     0 -> HomeScreen(
                         dailySteps = dailySteps,
                         dailyGoal = dailyGoal,
+                        activeSeconds = completedSeconds + if (isRunning) elapsedSeconds else 0,
                         sensorAvailable = sensorAvailable,
                         hasActivityPermission = hasActivityPermission,
                         onRunClick = { selectedTab = 1 }
@@ -240,11 +257,19 @@ fun RunBabyRunApp() {
                     1 -> RunScreen(
                         isRunning = isRunning,
                         onRunningChange = { running ->
-                            if (running) elapsedSeconds = 0
+                            // Reset a new run or retain the completed duration.
+                            if (running) {
+                                elapsedSeconds = 0
+                                sessionSteps = 0
+                                sessionRawSteps = lastRawSteps
+                            } else if (isRunning) {
+                                completedSeconds += elapsedSeconds
+                                sessionRawSteps = null
+                            }
                             isRunning = running
                         },
                         elapsedSeconds = elapsedSeconds,
-                        dailySteps = dailySteps,
+                        sessionSteps = sessionSteps,
                         sensorAvailable = sensorAvailable,
                         hasActivityPermission = hasActivityPermission
                     )
@@ -277,12 +302,13 @@ fun RunBabyRunApp() {
 fun HomeScreen(
     dailySteps: Int,
     dailyGoal: Float,
+    activeSeconds: Int,
     sensorAvailable: Boolean,
     hasActivityPermission: Boolean,
     onRunClick: () -> Unit
 ) {
 
-    val progress = (dailySteps / dailyGoal).coerceIn(0f, 1f)
+    val progress = FitnessCalculator.calculateProgress(dailySteps, dailyGoal)
 
     Text(
         "RunBabyRun",
@@ -311,14 +337,15 @@ fun HomeScreen(
             dailySteps.toString(),
             Modifier.weight(1f)
         )
-        SummaryCard("Calories", "0 kcal", Modifier.weight(1f))
+        // Estimate energy expenditure from recorded steps.
+        SummaryCard("Est. Calories", "${FitnessCalculator.calculateCalories(dailySteps)} kcal", Modifier.weight(1f))
     }
 
     Spacer(Modifier.height(10.dp))
 
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        SummaryCard("Distance", "0.0 km", Modifier.weight(1f))
-        SummaryCard("Active Time", "0 min", Modifier.weight(1f))
+        SummaryCard("Est. Distance", FitnessCalculator.formatDistance(dailySteps), Modifier.weight(1f))
+        SummaryCard("Run Time (app)", FitnessCalculator.formatDuration(activeSeconds), Modifier.weight(1f))
     }
 
     Spacer(Modifier.height(25.dp))
@@ -437,7 +464,7 @@ fun RunScreen(
     isRunning: Boolean,
     onRunningChange: (Boolean) -> Unit,
     elapsedSeconds: Int,
-    dailySteps: Int,
+    sessionSteps: Int,
     sensorAvailable: Boolean,
     hasActivityPermission: Boolean
 ) {
@@ -456,19 +483,10 @@ fun RunScreen(
 
     SectionCard("Current Run") {
 
-        Text(
-            "⏱ Duration: ${
-                String.format(
-                    Locale.US,
-                    "%02d:%02d",
-                    elapsedSeconds / 60,
-                    elapsedSeconds % 60
-                )
-            }"
-        )
-        Text("👣 Today's Steps: $dailySteps")
-        Text("🔥 Calories: 0 kcal")
-        Text("📍 Distance: 0.0 km")
+        Text("⏱ Duration: ${FitnessCalculator.formatDuration(elapsedSeconds)}")
+        Text("👣 Session Steps: $sessionSteps")
+        Text("🔥 Est. Calories: ${FitnessCalculator.calculateCalories(sessionSteps)} kcal")
+        Text("📍 Est. Distance: ${FitnessCalculator.formatDistance(sessionSteps)}")
     }
 
     Spacer(Modifier.height(20.dp))
@@ -505,8 +523,8 @@ fun RunScreen(
     Spacer(Modifier.height(20.dp))
 
     SectionCard("Run Information") {
-        Text("Your daily step count is displayed above.")
-        Text("Session-specific distance and calories are not yet calculated.")
+        Text("Only steps recorded during this run are counted.")
+        Text("Distance and calories are estimates. A compatible sensor is required for step readings.")
     }
 }
 
@@ -606,7 +624,7 @@ fun StatsScreen(
     weeklyGoal: Float
 ) {
 
-    val progress = (dailySteps / dailyGoal).coerceIn(0f, 1f)
+    val progress = FitnessCalculator.calculateProgress(dailySteps, dailyGoal)
 
     Text(
         "Your Progress",
@@ -628,7 +646,7 @@ fun StatsScreen(
 
     Spacer(Modifier.height(10.dp))
 
-    SummaryCard("Total Calories", "0 kcal")
+    SummaryCard("Today’s Est. Calories", "${FitnessCalculator.calculateCalories(dailySteps)} kcal")
 
     Spacer(Modifier.height(20.dp))
 
@@ -775,4 +793,3 @@ fun SectionCard(
         }
     }
 }
-
