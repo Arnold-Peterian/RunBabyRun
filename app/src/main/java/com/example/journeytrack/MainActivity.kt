@@ -37,12 +37,15 @@ import androidx.core.content.ContextCompat
 import com.example.journeytrack.ui.theme.JourneyTrackTheme
 
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
 import kotlinx.coroutines.delay
+// Shared accent colour keeps the interface consistent across screens.
 private val Green = Color(0xFF16865B)
 
+// Android entry point: hosts the Compose interface inside the application theme.
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,6 +61,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun RunBabyRunApp() {
 
+    // Compose state retains the selected tab and session values across recompositions.
     var selectedTab by remember { mutableIntStateOf(0) }
     var isRunning by remember { mutableStateOf(false) }
     var elapsedSeconds by remember { mutableIntStateOf(0) }
@@ -65,10 +69,12 @@ fun RunBabyRunApp() {
     var sessionSteps by remember { mutableIntStateOf(0) }
     var lastRawSteps by remember { mutableStateOf<Int?>(null) }
     var sessionRawSteps by remember { mutableStateOf<Int?>(null) }
+    // Default fitness goals and appearance; these settings are currently in memory.
     var dailyGoal by remember { mutableFloatStateOf(5000f) }
     var weeklyGoal by remember { mutableFloatStateOf(35000f) }
     var darkMode by remember { mutableStateOf(false) }
 
+    // Increment the session timer while the run is active in this composition.
     LaunchedEffect(isRunning) {
         while (isRunning) {
             delay(1000L)
@@ -81,6 +87,7 @@ fun RunBabyRunApp() {
     val database = remember(context) { DatabaseHelper(context.applicationContext) }
     var savedRuns by remember { mutableStateOf(emptyList<RunSession>()) }
     var storageMessage by remember { mutableStateOf("") }
+    // Load stored records when the database helper is first available.
     LaunchedEffect(database) {
         try {
             savedRuns = database.getAllRuns()
@@ -88,6 +95,7 @@ fun RunBabyRunApp() {
             storageMessage = "Unable to load saved runs."
         }
     }
+    // Release the database helper when the app composition is disposed.
     DisposableEffect(database) {
         onDispose { database.close() }
     }
@@ -95,6 +103,7 @@ fun RunBabyRunApp() {
     var dailySteps by remember { mutableIntStateOf(0) }
     var sensorAvailable by remember { mutableStateOf(false) }
 
+    // Store the daily sensor baseline locally so it can survive app restarts.
     val preferences = remember(context) {
         context.getSharedPreferences(
             "RunBabyRunSteps",
@@ -102,6 +111,7 @@ fun RunBabyRunApp() {
         )
     }
 
+    // Android 10 and later require runtime activity recognition permission.
     var hasActivityPermission by remember {
         mutableStateOf(
             Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
@@ -112,12 +122,14 @@ fun RunBabyRunApp() {
         )
     }
 
+    // Update permission state when the user responds to the system dialog.
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasActivityPermission = granted
     }
 
+    // Receive cumulative hardware step readings and convert them into daily counts.
     val stepCounterHelper = remember(context) {
         StepCounterHelper(context) { rawSteps ->
 
@@ -129,6 +141,7 @@ fun RunBabyRunApp() {
             val savedDate = preferences.getString("step_date", null)
             var baseline = preferences.getInt("step_baseline", -1)
 
+            // Reset the baseline on a new date, first reading or counter reset.
             if (
                 savedDate != today ||
                 baseline < 0 ||
@@ -142,6 +155,7 @@ fun RunBabyRunApp() {
                     .apply()
             }
 
+            // Subtract the baseline and prevent negative daily totals.
             dailySteps = (rawSteps - baseline).coerceAtLeast(0)
 
             // Count only new sensor readings during an active run.
@@ -156,6 +170,7 @@ fun RunBabyRunApp() {
         }
     }
 
+    // Request permission once when this composition starts, if required.
     LaunchedEffect(Unit) {
         if (
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
@@ -167,6 +182,7 @@ fun RunBabyRunApp() {
         }
     }
 
+    // Register the sensor only when available and permitted; unregister on disposal.
     DisposableEffect(hasActivityPermission) {
 
         sensorAvailable = stepCounterHelper.isAvailable()
@@ -184,6 +200,7 @@ fun RunBabyRunApp() {
         }
     }
 
+    // Apply the selected light or dark colour scheme to all screens.
     MaterialTheme(
         colorScheme = if (darkMode) darkColorScheme() else lightColorScheme()
     ) {
@@ -191,6 +208,7 @@ fun RunBabyRunApp() {
         Scaffold(
             bottomBar = {
 
+                // Define the five destinations in the custom bottom navigation bar.
                 val tabs = listOf(
                     "Home" to "⌂",
                     "Run" to "●",
@@ -256,12 +274,14 @@ fun RunBabyRunApp() {
                     .padding(20.dp)
             ) {
 
+                // Display the selected screen and pass shared state through parameters.
                 when (selectedTab) {
 
+                    // Home active time combines today's saved runs and the active timer.
                     0 -> HomeScreen(
                         dailySteps = dailySteps,
                         dailyGoal = dailyGoal,
-                        activeSeconds = savedRuns.sumOf { it.duration } + if (isRunning) elapsedSeconds else 0,
+                        activeSeconds = savedRuns.filter { it.date.startsWith(SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())) }.sumOf { it.duration } + if (isRunning) elapsedSeconds else 0,
                         sensorAvailable = sensorAvailable,
                         hasActivityPermission = hasActivityPermission,
                         onRunClick = { selectedTab = 1 }
@@ -286,6 +306,7 @@ fun RunBabyRunApp() {
                                         FitnessCalculator.calculateCalories(sessionSteps),
                                         elapsedSeconds
                                     )
+                                    // SQLite returns -1 on insert failure; refresh history after success.
                                     if (id == -1L) {
                                         storageMessage = "Run could not be saved."
                                     } else {
@@ -306,7 +327,7 @@ fun RunBabyRunApp() {
                         hasActivityPermission = hasActivityPermission
                     )
 
-                    2 -> LeaderboardScreen()
+                    2 -> LeaderboardScreen(dailySteps)
 
                     3 -> StatsScreen(
                         dailySteps = dailySteps,
@@ -342,6 +363,7 @@ fun HomeScreen(
     onRunClick: () -> Unit
 ) {
 
+    // Reuse the calculator to keep goal progress within the valid 0–1 range.
     val progress = FitnessCalculator.calculateProgress(dailySteps, dailyGoal)
 
     Text(
@@ -384,6 +406,7 @@ fun HomeScreen(
 
     Spacer(Modifier.height(25.dp))
 
+    // Display the daily goal and its current value.
     SectionCard("Daily Step Goal") {
 
         Text(
@@ -463,6 +486,8 @@ fun HomeScreen(
 }
 
 // REUSABLE SUMMARY CARD
+// Displays a labelled metric with consistent spacing and typography.
+// REUSABLE SUMMARY CARD
 
 @Composable
 fun SummaryCard(
@@ -516,6 +541,7 @@ fun RunScreen(
 
     Spacer(Modifier.height(22.dp))
 
+    // Present session-specific values; distance and calories are estimates.
     SectionCard("Current Run") {
 
         Text("⏱ Duration: ${FitnessCalculator.formatDuration(elapsedSeconds)}")
@@ -571,86 +597,101 @@ fun RunScreen(
 // LEADERBOARD SCREEN
 
 @Composable
-fun LeaderboardScreen() {
-
+fun LeaderboardScreen(dailySteps: Int) {
     val context = LocalContext.current
-    var showAddFriendMessage by remember { mutableStateOf(false) }
+    val helper = remember(context) { LeaderboardHelper(context) }
+    // Reload saved records whenever a friend is added, edited or removed.
+    var revision by remember { mutableIntStateOf(0) }
+    val entries = remember(dailySteps, revision) { helper.getLeaderboard(dailySteps) }
+    val position = entries.indexOfFirst { it.isCurrentUser } + 1
+    var showDialog by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    var steps by remember { mutableStateOf("") }
+    var editing by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
 
-    Text(
-        "Leaderboard",
-        fontSize = 28.sp,
-        fontWeight = FontWeight.Bold
-    )
-
+    Text("Leaderboard", fontSize = 28.sp, fontWeight = FontWeight.Bold)
     Spacer(Modifier.height(8.dp))
-
-    Text("Compare your activity with friends.")
-
+    Text("Offline leaderboard: friend step totals are entered manually. Update them daily for a fair comparison.")
     Spacer(Modifier.height(20.dp))
-
     SectionCard("Your Position") {
-        Text(
-            "Not ranked yet",
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold
-        )
-        Text("Complete activities to start tracking your progress.")
+        Text("#$position of ${entries.size}", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Text("Your recorded daily steps: $dailySteps")
     }
-
     Spacer(Modifier.height(15.dp))
-
     SectionCard("Friends Leaderboard") {
-        Text("No friends added yet.")
-        Text("Add friends to compare your daily steps.")
-    }
-
-    Spacer(Modifier.height(18.dp))
-
-    Button(
-        onClick = { showAddFriendMessage = true },
-        modifier = Modifier.fillMaxWidth(),
-        colors = ButtonDefaults.buttonColors(containerColor = Green)
-    ) {
-        Text("Add Friend")
-    }
-
-    Spacer(Modifier.height(10.dp))
-
-    OutlinedButton(
-        onClick = {
-
-            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(
-                    Intent.EXTRA_TEXT,
-                    "Join me on RunBabyRun! Let's track our steps and reach our fitness goals together."
-                )
-            }
-
-            context.startActivity(
-                Intent.createChooser(shareIntent, "Share RunBabyRun")
-            )
-        },
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Text("Share Code")
-    }
-
-    if (showAddFriendMessage) {
-
-        AlertDialog(
-            onDismissRequest = { showAddFriendMessage = false },
-            title = { Text("Add Friend") },
-            text = {
-                Text("Friend invitations and shared leaderboards will be connected in a later development stage.")
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { showAddFriendMessage = false }
-                ) {
-                    Text("OK")
+        // Display participants in descending step order.
+        entries.forEachIndexed { index, entry ->
+            Text("${index + 1}. ${entry.name} — ${entry.steps} steps",
+                fontWeight = if (entry.isCurrentUser) FontWeight.Bold else FontWeight.Normal)
+            if (!entry.isCurrentUser) {
+                Row {
+                    TextButton(onClick = {
+                        name = entry.name
+                        steps = entry.steps.toString()
+                        editing = true
+                        error = ""
+                        showDialog = true
+                    }) { Text("Edit") }
+                    TextButton(onClick = {
+                        helper.removeFriend(entry.name)
+                        revision++
+                    }) { Text("Remove") }
                 }
             }
+            Spacer(Modifier.height(8.dp))
+        }
+        if (entries.size == 1) Text("No friends added yet.")
+    }
+    Spacer(Modifier.height(18.dp))
+    Button(onClick = {
+        name = ""
+        steps = ""
+        editing = false
+        error = ""
+        showDialog = true
+    }, modifier = Modifier.fillMaxWidth(),
+        colors = ButtonDefaults.buttonColors(containerColor = Green)) {
+        Text("Add Friend")
+    }
+    Spacer(Modifier.height(10.dp))
+    OutlinedButton(onClick = {
+        // Shares an invitation message, not a synchronized friend code.
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, "Join me on RunBabyRun and compare your daily steps!")
+        }
+        context.startActivity(Intent.createChooser(intent, "Share RunBabyRun"))
+    }, modifier = Modifier.fillMaxWidth()) { Text("Share RunBabyRun") }
+
+    if (showDialog) {
+        AlertDialog(
+            onDismissRequest = { showDialog = false },
+            title = { Text(if (editing) "Update Friend" else "Add Friend") },
+            text = {
+                Column {
+                    OutlinedTextField(value = name, onValueChange = { name = it },
+                        label = { Text("Friend name") }, singleLine = true, enabled = !editing)
+                    OutlinedTextField(value = steps, onValueChange = { steps = it },
+                        label = { Text("Today's steps") }, singleLine = true)
+                    if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    // Validate input before writing to SharedPreferences.
+                    val count = steps.trim().toIntOrNull()
+                    if (name.isBlank() || name.trim().equals("You", ignoreCase = true) || count == null || count < 0) {
+                        error = "Enter a friend name and a valid non-negative step count."
+                    } else if (helper.addFriend(name, count)) {
+                        revision++
+                        showDialog = false
+                    } else {
+                        error = "Unable to save friend."
+                    }
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showDialog = false }) { Text("Cancel") } }
         )
     }
 }
@@ -666,7 +707,31 @@ fun StatsScreen(
     storageMessage: String
 ) {
 
+    // Reuse the calculator to keep goal progress within the valid 0–1 range.
     val progress = FitnessCalculator.calculateProgress(dailySteps, dailyGoal)
+
+    // Calculate this calendar week's completed runs (Monday to Sunday).
+    val weekStart = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+        val daysSinceMonday = (get(Calendar.DAY_OF_WEEK) + 5) % 7
+        add(Calendar.DAY_OF_YEAR, -daysSinceMonday)
+    }
+    val weekEnd = (weekStart.clone() as Calendar).apply {
+        add(Calendar.DAY_OF_YEAR, 7)
+    }
+    val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+    // Include only records dated within this week; ignore unparseable dates.
+    val weeklyRuns = savedRuns.filter { run ->
+        val date = runCatching { dateFormat.parse(run.date) }.getOrNull()
+        date != null && date.time >= weekStart.timeInMillis &&
+                date.time < weekEnd.timeInMillis
+    }
+    // Aggregate recorded run steps and calculate weekly goal completion.
+    val weeklySteps = weeklyRuns.sumOf { it.steps }
+    val weeklyProgress = FitnessCalculator.calculateProgress(weeklySteps, weeklyGoal)
 
     Text(
         "Your Progress",
@@ -684,7 +749,7 @@ fun StatsScreen(
 
     Spacer(Modifier.height(10.dp))
 
-    SummaryCard("Weekly Steps", "Not yet calculated")
+    SummaryCard("Weekly Run Steps", weeklySteps.toString())
 
     Spacer(Modifier.height(10.dp))
 
@@ -707,12 +772,23 @@ fun StatsScreen(
 
     SectionCard("Weekly Goal Progress") {
 
-        Text("Weekly target: ${weeklyGoal.toInt()} steps")
-
-        Text(
-            "Weekly step history will be added in a later development stage.",
-            color = Color.Gray
+        Text("$weeklySteps / ${weeklyGoal.toInt()} run steps")
+        LinearProgressIndicator(
+            progress = { weeklyProgress },
+            modifier = Modifier.fillMaxWidth(),
+            color = Green
         )
+        Text("Monday to Sunday: completed runs only.", color = Color.Gray)
+    }
+
+    Spacer(Modifier.height(15.dp))
+
+    // Summarise the same filtered records to keep weekly totals consistent.
+    SectionCard("This Week's Running Activity") {
+        Text("Completed runs: ${weeklyRuns.size}")
+        Text("Est. distance: ${String.format(Locale.US, "%.2f", weeklyRuns.sumOf { it.distance })} km")
+        Text("Est. calories: ${weeklyRuns.sumOf { it.calories }} kcal")
+        Text("Duration: ${FitnessCalculator.formatDuration(weeklyRuns.sumOf { it.duration })}")
     }
 
     Spacer(Modifier.height(15.dp))
@@ -765,6 +841,7 @@ fun SettingsScreen(
 
     Spacer(Modifier.height(20.dp))
 
+    // Display the daily goal and its current value.
     SectionCard("Daily Step Goal") {
 
         Text(
@@ -801,6 +878,7 @@ fun SettingsScreen(
 
     Spacer(Modifier.height(15.dp))
 
+    // Forward switch changes to the parent so the whole app updates.
     SectionCard("Appearance") {
 
         Row(
@@ -827,6 +905,8 @@ fun SettingsScreen(
     }
 }
 
+// REUSABLE SECTION CARD
+// Accepts composable content so different screens can share one card layout.
 // REUSABLE SECTION CARD
 
 @Composable
